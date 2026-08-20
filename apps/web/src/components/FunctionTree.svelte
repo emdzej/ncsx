@@ -9,6 +9,7 @@
   import {
     applyPswToNetto,
     decodeCurrentPsw,
+    nettoAddress,
   } from "@emdzej/ncsx-function-list";
   import { formatValue } from "@emdzej/ncsx-property-formulas";
   import { buildOptionList } from "@emdzej/ncsx-options";
@@ -362,8 +363,9 @@
     const out = new Set<number>();
     if (!app.functionList) return out;
     for (const item of app.functionList.items) {
+      const base = nettoAddress(item);
       for (let off = 0; off < item.length; off++) {
-        out.add(item.address + off);
+        out.add(base + off);
       }
     }
     return out;
@@ -1100,7 +1102,7 @@
   const fmtData = (d: Uint8Array): string => Array.from(d, fmtByte).join(" ");
 
   function propertySummary(item: PropertyItem | UnoccupiedItem): string {
-    return `${fmtAddr(item.address)} · len ${item.length} · mask ${fmtMask(item.mask)}`;
+    return `${fmtAddr(nettoAddress(item))} · len ${item.length} · mask ${fmtMask(item.mask)}`;
   }
 
   /**
@@ -1120,7 +1122,8 @@
     const netto = app.lastReadNetto;
     if (!netto) return null;
     if (!app.chassis || !app.selectedModule) return null;
-    const end = item.address + item.length;
+    const base = nettoAddress(item);
+    const end = base + item.length;
     if (netto.length < end) return null;
     return formatValue({
       chassis: app.chassis.code,
@@ -1128,7 +1131,7 @@
       codingIndex: app.selectedModule.codingIndex,
       keyword: item.fswKeyword,
       mask: item.mask,
-      data: netto.subarray(item.address, end),
+      data: netto.subarray(base, end),
     });
   }
 
@@ -1142,9 +1145,10 @@
   function nettoSliceFor(item: FunctionItem): string {
     const netto = app.lastReadNetto;
     if (!netto) return "—";
-    const end = item.address + item.length;
+    const base = nettoAddress(item);
+    const end = base + item.length;
     if (netto.length < end) return "—";
-    return fmtData(netto.subarray(item.address, end));
+    return fmtData(netto.subarray(base, end));
   }
 
   /**
@@ -1156,11 +1160,12 @@
   function nettoMaskedFor(item: FunctionItem): string {
     const netto = app.lastReadNetto;
     if (!netto) return "—";
-    const end = item.address + item.length;
+    const base = nettoAddress(item);
+    const end = base + item.length;
     if (netto.length < end) return "—";
     const out = new Uint8Array(item.length);
     for (let i = 0; i < item.length; i++) {
-      out[i] = (netto[item.address + i] ?? 0) & (item.mask[i] ?? 0);
+      out[i] = (netto[base + i] ?? 0) & (item.mask[i] ?? 0);
     }
     return fmtData(out);
   }
@@ -1684,7 +1689,7 @@
               {/if}
             </span>
             <span class="text-xs text-faint">
-              {fmtAddr(item.address)} · len {item.length} · mask {fmtMask(item.mask)}
+              {fmtAddr(nettoAddress(item))} · len {item.length} · mask {fmtMask(item.mask)}
             </span>
           </div>
           {#if app.lastReadNetto}

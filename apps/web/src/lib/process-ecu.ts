@@ -28,7 +28,12 @@
  */
 
 import { getLogger } from "@emdzej/bimmerz-logger";
-import { buildFunctionList, type FunctionList } from "@emdzej/ncsx-function-list";
+import {
+  buildFunctionList,
+  isSingleBlock,
+  nettoAddress,
+  type FunctionList,
+} from "@emdzej/ncsx-function-list";
 import type { Chassis } from "@emdzej/ncsx-chassis";
 import { formatFahrgestellNr } from "@emdzej/ncsx-identity";
 import type { SgfamRow } from "@emdzej/ncsx-text-tables";
@@ -288,7 +293,11 @@ export async function processReadCoding(
   const maxAddr = Math.max(...slotValues.keys());
   const size = Math.max(maxAddr + 1, functionList.deliveryState.length);
   const netto = new Uint8Array(size);
-  if (functionList.deliveryState.length > 0) {
+  // ANLIEFERZUSTAND is a flat byte image with no address of its own, so it can only be
+  // laid down from 0 when the whole netto region IS block 0. On a multi-block SG (R50
+  // BC1 spans 8 blocks) offset 0 of the image is not offset 0 of the buffer, and
+  // seeding it here would plant factory bytes on top of block 0's real content.
+  if (functionList.deliveryState.length > 0 && isSingleBlock(functionList.items)) {
     netto.set(functionList.deliveryState.subarray(0, size));
   }
   for (const [addr, value] of slotValues) {
@@ -332,15 +341,17 @@ function flattenSlots(
     writableSet = new Set<number>();
     for (const item of list.items) {
       if (item.kind !== "group" || item.groupKind !== "coding") continue;
+      const base = nettoAddress(item);
       for (let off = 0; off < item.length; off++) {
-        writableSet.add(item.address + off);
+        writableSet.add(base + off);
       }
     }
   }
   const addrs = new Set<number>();
   for (const item of list.items) {
+    const base = nettoAddress(item);
     for (let off = 0; off < item.length; off++) {
-      const addr = item.address + off;
+      const addr = base + off;
       if (writableSet && !writableSet.has(addr)) continue;
       addrs.add(addr);
     }
@@ -445,8 +456,9 @@ export async function processWriteCoding(
   const codingAddrs: number[] = [];
   for (const item of functionList.items) {
     if (item.kind !== "group" || item.groupKind !== "coding") continue;
+    const base = nettoAddress(item);
     for (let off = 0; off < item.length; off++) {
-      codingAddrs.push(item.address + off);
+      codingAddrs.push(base + off);
     }
   }
   codingAddrs.sort((a, b) => a - b);
