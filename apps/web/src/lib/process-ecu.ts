@@ -28,12 +28,17 @@
  */
 
 import { getLogger } from "@emdzej/bimmerz-logger";
-import { buildFunctionList, type FunctionList } from "@emdzej/ncsx-function-list";
+import {
+  buildFunctionList,
+  isSingleBlock,
+  nettoAddress,
+  type FunctionList,
+} from "@emdzej/ncsx-function-list";
 import type { Chassis } from "@emdzej/ncsx-chassis";
 import { formatFahrgestellNr } from "@emdzej/ncsx-identity";
 import type { SgfamRow } from "@emdzej/ncsx-text-tables";
 import { app } from "./state.svelte";
-import { startNcsRuntime } from "./runtime.svelte";
+import { ipoExists, startNcsRuntime } from "./runtime.svelte";
 
 const log = getLogger("NCSX.web.process-ecu");
 
@@ -56,6 +61,29 @@ export interface ProcessEcuResult {
  * a CI label (e.g. `"C06"`) to its on-disk `.Cxx` module file. Returns
  * `undefined` if the chassis doesn't ship that variant.
  */
+/**
+ * IPO basename for the CI-resolved SGBD.
+ *
+ * SGFAM carries one static pair per SG (R50's BC1: `cabd=A_BC1`, `sgbd=BC1`), but
+ * SGAUSWAHL re-points the SGBD per coding index — R50 BC1 is `BC1` for C02/C03 and
+ * `BC1RD` for C05/C06/C07. ncsx already honoured that for the SGBD while still loading
+ * the IPO named in SGFAM, so a C07 module ran `A_BC1.IPO`. Those two IPOs are not
+ * interchangeable: `A_BC1` opens with `START_DIAGNOSTICS`, which the later module never
+ * answers, and the read dies before `C_S_LESEN` is ever issued. NCSEXPER picks
+ * `A_BC1RD.IPO` for the same module.
+ *
+ * The naming convention is `A_<SGBD>` (SGFAM's own rows follow it). We only re-point
+ * when the row follows that convention and the resolved SGBD actually differs;
+ * single-variant chassis keep the SGFAM value untouched.
+ */
+export async function ipoBasenameFor(row: SgfamRow, sgbd: string): Promise<string> {
+  const declared = row.cabd ?? "";
+  if (!sgbd || !row.sgbd || sgbd === row.sgbd) return declared;
+  if (declared.toUpperCase() !== `A_${row.sgbd}`.toUpperCase()) return declared;
+  const candidate = `A_${sgbd}`;
+  return (await ipoExists(candidate)) ? candidate : declared;
+}
+
 export function findPhysicalModule(
   chassis: Chassis,
   logicalSgName: string,
@@ -245,7 +273,7 @@ export async function processReadCoding(
   }
 
   const handle = await startNcsRuntime({
-    cabdBasename: row.cabd,
+    cabdBasename: await ipoBasenameFor(row, sgbd),
     sgbd,
   });
   handle.cabi.setNettoSlots(slots);
@@ -288,7 +316,11 @@ export async function processReadCoding(
   const maxAddr = Math.max(...slotValues.keys());
   const size = Math.max(maxAddr + 1, functionList.deliveryState.length);
   const netto = new Uint8Array(size);
-  if (functionList.deliveryState.length > 0) {
+  // ANLIEFERZUSTAND is a flat byte image with no address of its own, so it can only be
+  // laid down from 0 when the whole netto region IS block 0. On a multi-block SG (R50
+  // BC1 spans 8 blocks) offset 0 of the image is not offset 0 of the buffer, and
+  // seeding it here would plant factory bytes on top of block 0's real content.
+  if (functionList.deliveryState.length > 0 && isSingleBlock(functionList.items)) {
     netto.set(functionList.deliveryState.subarray(0, size));
   }
   for (const [addr, value] of slotValues) {
@@ -332,15 +364,17 @@ function flattenSlots(
     writableSet = new Set<number>();
     for (const item of list.items) {
       if (item.kind !== "group" || item.groupKind !== "coding") continue;
+      const base = nettoAddress(item);
       for (let off = 0; off < item.length; off++) {
-        writableSet.add(item.address + off);
+        writableSet.add(base + off);
       }
     }
   }
   const addrs = new Set<number>();
   for (const item of list.items) {
+    const base = nettoAddress(item);
     for (let off = 0; off < item.length; off++) {
-      const addr = item.address + off;
+      const addr = base + off;
       if (writableSet && !writableSet.has(addr)) continue;
       addrs.add(addr);
     }
@@ -445,8 +479,9 @@ export async function processWriteCoding(
   const codingAddrs: number[] = [];
   for (const item of functionList.items) {
     if (item.kind !== "group" || item.groupKind !== "coding") continue;
+    const base = nettoAddress(item);
     for (let off = 0; off < item.length; off++) {
-      codingAddrs.push(item.address + off);
+      codingAddrs.push(base + off);
     }
   }
   codingAddrs.sort((a, b) => a - b);
@@ -483,7 +518,7 @@ export async function processWriteCoding(
     };
   }
 
-  const handle = await startNcsRuntime({ cabdBasename: row.cabd, sgbd });
+  const handle = await startNcsRuntime({ cabdBasename: await ipoBasenameFor(row, sgbd), sgbd });
   handle.cabi.setNettoSlots(slots);
   // Same C-side-replacement as the read path — NCSEXPER configures
   // CDHSetDataOrg during CABD load, before the IPO dispatches.
@@ -613,7 +648,7 @@ export async function processListJobs(
     return { ok: false, error: `No SGBD resolved for ${row.sgName}` };
   }
 
-  const handle = await startNcsRuntime({ cabdBasename: row.cabd, sgbd });
+  const handle = await startNcsRuntime({ cabdBasename: await ipoBasenameFor(row, sgbd), sgbd });
   let jobStatus: string | undefined;
   const jobs: string[] = [];
   try {
@@ -710,7 +745,7 @@ export async function processRunJob(
     };
   }
 
-  const handle = await startNcsRuntime({ cabdBasename: row.cabd, sgbd });
+  const handle = await startNcsRuntime({ cabdBasename: await ipoBasenameFor(row, sgbd), sgbd });
   let jobStatus: string | undefined;
   let sets: JobResultSet[] = [];
   const cabdPars: Record<string, string | number> = {};

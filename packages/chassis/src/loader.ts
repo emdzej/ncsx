@@ -119,18 +119,25 @@ export async function loadChassis(
   const code = resolveChassisCode(brRef, requestedCode);
   const layout = layoutFor(code);
 
-  if (!(await source.exists(layout.dst))) {
-    throw new Error(`chassis ${code}: ${layout.dst} not found`);
+  // R50-family SP-Daten ship no <BR>DST.000 at all (verified against
+  // R50 v3.12.4: only CVT/SGET/SGVT/ZCSUT/ZST exist). Nothing downstream
+  // consumes chassis.dst today, so treat it as optional like the rest.
+  const dstExists = await source.exists(layout.dst);
+  if (!dstExists) {
+    onWarning({ kind: 'missing-optional', file: layout.dst,
+      message: 'not found - continuing without DST (R50-family ships none)' });
   }
 
   const [dstBytes, sget, sgvt, zcsut, cvt] = await Promise.all([
-    source.read(layout.dst),
+    dstExists ? source.read(layout.dst) : Promise.resolve(undefined),
     readOptionalDaten(source, layout.sget, onWarning),
     readOptionalDaten(source, layout.sgvt, onWarning),
     readOptionalDaten(source, layout.zcsut, onWarning),
     readOptionalDaten(source, layout.cvt, onWarning),
   ]);
-  const dst = parseDatenFile(dstBytes);
+  const dst = dstBytes
+    ? parseDatenFile(dstBytes)
+    : { signatures: [], blocks: [], rowsInOrder: [] };
 
   const [sgfamFile, zstFile, atFile, atM00File, atZusFile] = await Promise.all([
     readOptionalText(source, layout.sgfam, parseSgfam, onWarning),

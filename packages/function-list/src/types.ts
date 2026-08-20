@@ -24,7 +24,11 @@ export interface Parameter {
 }
 
 interface MaskedItemBase {
-  /** Memory "block number" (NCSEXPER's BLOCKNR). Always 0 on classic SGs. */
+  /**
+   * Memory "block number" (NCSEXPER's BLOCKNR). Zero on single-block SGs (E46 and
+   * friends); R50's body/cluster SGs use it, so never assume 0 — address the netto
+   * buffer through `nettoAddress(item)`, not through `address` alone.
+   */
   block: number;
   /** Byte offset into the netto buffer (`WORTADR`). */
   address: number;

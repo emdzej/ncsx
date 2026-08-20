@@ -91,6 +91,18 @@ export interface RuntimeHandle {
  * FGNR_SCHREIBEN / FA_WRITE / ZCS_SCHREIBEN?" — the jobname appears
  * as a string constant in any cabimain that dispatches it.
  */
+/**
+ * Does an IPO with this basename exist? Lets callers offer a CI-specific IPO and fall
+ * back to the SGFAM-declared one when the chassis doesn't ship it — R50's SGAUSWAHL
+ * re-points ABG to `MRS5K` and CVM to `CVM_R52`, but neither `A_MRS5K.IPO` nor
+ * `A_CVM_R52.IPO` is on disk, so blindly following the variant would trade a wrong IPO
+ * for a missing one.
+ */
+export async function ipoExists(basename: string): Promise<boolean> {
+  if (!basename || !app.install?.ncsSgdat) return false;
+  return (await app.install.ncsSgdat.file(`${basename}.IPO`)) != null;
+}
+
 export async function loadIpoBytes(basename: string): Promise<Uint8Array> {
   if (!app.install?.ncsSgdat) {
     throw new Error("No NCSEXPER/SGDAT directory in the picked install");

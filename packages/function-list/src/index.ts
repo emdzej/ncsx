@@ -1,5 +1,6 @@
 export { buildFunctionList } from './builder.js';
 export { applyPswToNetto, decodeCurrentPsw } from './decode.js';
+export { isSingleBlock, nettoAddress } from './netto-address.js';
 export {
   CUSTOM_PSW_ID_BASE,
   FunctionListError,

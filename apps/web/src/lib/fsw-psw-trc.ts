@@ -257,6 +257,8 @@ export function buildNettodatTrc(
   let runEnd = runStart;
   const flush = (start: number, endExclusive: number): void => {
     const bytesPerLine = recordsPerLine * wortBreite;
+    // `flush` is only ever called with a single-block run (see the caller), so chunking
+    // inside it cannot cross a boundary.
     for (
       let chunkStart = start;
       chunkStart < endExclusive;
@@ -273,7 +275,12 @@ export function buildNettodatTrc(
         }
         records.push(hex);
       }
-      const wordAddr = (chunkStart / wortBreite) | 0;
+      // Word units apply to the in-block offset only; the block number stays in the
+      // high byte (NCSEXPER's `BlockAddress(block, address)`). Dividing the packed
+      // address whole would rewrite block 6 offset 0x0F as block 3 offset 0x07 on a
+      // word-mode chassis. Single-block SGs divide to the same value as before.
+      const wordAddr =
+        ((chunkStart >> 8) << 8) | (((chunkStart & 0xff) / wortBreite) | 0);
       const addrStr = wordAddr.toString(16).toUpperCase().padStart(8, "0");
       const countStr = recordCount.toString(16).toUpperCase().padStart(4, "0");
       lines.push(`B ${addrStr},${countStr},${records.join(",")}\n`);
@@ -281,7 +288,8 @@ export function buildNettodatTrc(
   };
   for (let i = 1; i < addrs.length; i++) {
     const addr = addrs[i]!;
-    if (addr === runEnd + 1) {
+    // A run must stay inside one block — see the note on wordAddr above.
+    if (addr === runEnd + 1 && addr >> 8 === runEnd >> 8) {
       runEnd = addr;
     } else {
       flush(runStart, runEnd + 1);
