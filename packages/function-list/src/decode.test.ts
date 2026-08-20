@@ -108,3 +108,53 @@ describe('applyPswToNetto', () => {
     );
   });
 });
+
+describe('block-qualified addressing', () => {
+  /**
+   * R50 regression: BC1.C07 declares 8 blocks of 31 bytes each, so two FSWs can share
+   * the same in-block `address` and differ only by `block`. Addressing the netto buffer
+   * with `address` alone folds block 6 onto block 0 — which is how a full 248-byte read
+   * collapsed to 31 bytes.
+   */
+  function blockFixture(block: number): { fn: FunctionItem; off: Parameter; on: Parameter } {
+    const off: Parameter = { psw: 0x00, pswKeyword: 'nicht_aktiv', data: Uint8Array.from([0x00]) };
+    const on: Parameter = { psw: 0x01, pswKeyword: 'aktiv', data: Uint8Array.from([0x01]) };
+    const fn: FunctionItem = {
+      kind: 'function',
+      fsw: 0x0f02,
+      fswKeyword: 'KOMFORTOEFFNUNG_SCHLOSS',
+      block,
+      address: 0x0f,
+      length: 1,
+      mask: Uint8Array.from([0x02]),
+      parameters: [off, on],
+    };
+    return { fn, off, on };
+  }
+
+  it('reads the byte from its own block, not from block 0', () => {
+    const { fn } = blockFixture(6);
+    const netto = new Uint8Array(0x800);
+    netto[0x60f] = 0x02; // active in block 6
+    netto[0x00f] = 0x00; // block 0 stays clear
+    expect(decodeCurrentPsw(fn, netto)?.pswKeyword).toBe('aktiv');
+  });
+
+  it('does not confuse two FSWs that share an in-block address', () => {
+    const inBlock0 = blockFixture(0).fn;
+    const inBlock6 = blockFixture(6).fn;
+    const netto = new Uint8Array(0x800);
+    netto[0x60f] = 0x02;
+    expect(decodeCurrentPsw(inBlock6, netto)?.pswKeyword).toBe('aktiv');
+    expect(decodeCurrentPsw(inBlock0, netto)?.pswKeyword).toBe('nicht_aktiv');
+  });
+
+  it('splices an edit into the block-qualified byte', () => {
+    const { fn, on } = blockFixture(6);
+    const netto = new Uint8Array(0x800);
+    netto[0x60f] = 0x89; // real BC1 byte before the comfort-open change
+    const out = applyPswToNetto(fn, on, netto);
+    expect(out[0x60f]).toBe(0x8b); // measured value after NCS Expert wrote it
+    expect(out[0x00f]).toBe(0x00); // block 0 untouched
+  });
+})

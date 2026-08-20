@@ -1,3 +1,4 @@
+import { nettoAddress } from './netto-address.js';
 import type { FunctionItem, Parameter } from './types.js';
 
 /**
@@ -48,10 +49,11 @@ export function maskByte(value: number, mask: number): number {
  * Returns `false` if the netto buffer is too short to cover the slice.
  */
 function matchesPsw(netto: Uint8Array, fn: FunctionItem, data: Uint8Array): boolean {
-  if (netto.length < fn.address + fn.length) return false;
+  const base = nettoAddress(fn);
+  if (netto.length < base + fn.length) return false;
   for (let i = 0; i < fn.length; i++) {
     const m = fn.mask[i] ?? 0;
-    const n = netto[fn.address + i] ?? 0;
+    const n = netto[base + i] ?? 0;
     const d = data[i] ?? 0;
     if (unmaskByte(n, m) !== (d & 0xff)) return false;
   }
@@ -101,13 +103,14 @@ export function applyPswToNetto(
       `applyPswToNetto: param psw=0x${param.psw.toString(16)} is not a member of fsw=0x${fn.fsw.toString(16)}`,
     );
   }
-  const needed = fn.address + fn.length;
+  const base = nettoAddress(fn);
+  const needed = base + fn.length;
   const out = new Uint8Array(Math.max(netto.length, needed));
   out.set(netto);
   for (let i = 0; i < fn.length; i++) {
     const m = fn.mask[i] ?? 0;
     const d = param.data[i] ?? 0;
-    const off = fn.address + i;
+    const off = base + i;
     // PSW data is the LOGICAL value of the field (0..N), not the
     // bit-positioned value. `maskByte` shifts it into the mask's
     // bit window so OR'ing it in produces a correctly-coded netto
