@@ -801,7 +801,11 @@ export class CabiProvider {
       endCursor - this.slotCursor < maxBytes &&
       (this.slots[endCursor]!.flags & 1) !== 0 &&
       (this.slots[endCursor]!.flags & 2) === 0 &&
-      this.slots[endCursor]!.addr === startAddr + (endCursor - this.slotCursor)
+      this.slots[endCursor]!.addr === startAddr + (endCursor - this.slotCursor) &&
+      // Never let a run cross a block boundary: `addr` packs the block into its high
+      // byte, so blocks that happen to fill all 256 addresses would otherwise look
+      // contiguous and produce one telegram spanning two blocks.
+      this.slots[endCursor]!.addr >> 8 === startAddr >> 8
     ) {
       endCursor++;
     }
@@ -850,7 +854,15 @@ export class CabiProvider {
     // at byte address `0x70`. So our `slot.addr` (a byte address) has
     // to be DIVIDED by `wortBreite` before going on the wire. Without
     // this, byte 0x70 reads from ECU memory 0xE0 instead.
-    const wireAddr = (startAddr / wortBreite) | 0;
+    // Only the IN-BLOCK offset is expressed in word units — the block number rides in
+    // the high byte of the same 16-bit field (NCSEXPER's `BlockAddress(block, address)`
+    // = `block<<8 | address`, the packing `@emdzej/ncsx-trace` writes into
+    // NETTODAT.TRC). Dividing the packed address as a whole would drag the block number
+    // down into the offset: on a WB=2 chassis, block 1 offset 4 (0x104) would go out as
+    // 0x82 — block 0, word 0x82. Single-block SGs are unaffected (block 0 divides to
+    // itself), which is every chassis this path was previously exercised on.
+    const wireAddr =
+      ((startAddr >> 8) << 8) | (((startAddr & 0xff) / wortBreite) | 0);
     packet[17] = wireAddr & 0xff;
     packet[18] = (wireAddr >> 8) & 0xff;
     // bytes 19..20 stay zero
