@@ -38,7 +38,7 @@ import type { Chassis } from "@emdzej/ncsx-chassis";
 import { formatFahrgestellNr } from "@emdzej/ncsx-identity";
 import type { SgfamRow } from "@emdzej/ncsx-text-tables";
 import { app } from "./state.svelte";
-import { startNcsRuntime } from "./runtime.svelte";
+import { ipoExists, startNcsRuntime } from "./runtime.svelte";
 
 const log = getLogger("NCSX.web.process-ecu");
 
@@ -61,6 +61,29 @@ export interface ProcessEcuResult {
  * a CI label (e.g. `"C06"`) to its on-disk `.Cxx` module file. Returns
  * `undefined` if the chassis doesn't ship that variant.
  */
+/**
+ * IPO basename for the CI-resolved SGBD.
+ *
+ * SGFAM carries one static pair per SG (R50's BC1: `cabd=A_BC1`, `sgbd=BC1`), but
+ * SGAUSWAHL re-points the SGBD per coding index — R50 BC1 is `BC1` for C02/C03 and
+ * `BC1RD` for C05/C06/C07. ncsx already honoured that for the SGBD while still loading
+ * the IPO named in SGFAM, so a C07 module ran `A_BC1.IPO`. Those two IPOs are not
+ * interchangeable: `A_BC1` opens with `START_DIAGNOSTICS`, which the later module never
+ * answers, and the read dies before `C_S_LESEN` is ever issued. NCSEXPER picks
+ * `A_BC1RD.IPO` for the same module.
+ *
+ * The naming convention is `A_<SGBD>` (SGFAM's own rows follow it). We only re-point
+ * when the row follows that convention and the resolved SGBD actually differs;
+ * single-variant chassis keep the SGFAM value untouched.
+ */
+export async function ipoBasenameFor(row: SgfamRow, sgbd: string): Promise<string> {
+  const declared = row.cabd ?? "";
+  if (!sgbd || !row.sgbd || sgbd === row.sgbd) return declared;
+  if (declared.toUpperCase() !== `A_${row.sgbd}`.toUpperCase()) return declared;
+  const candidate = `A_${sgbd}`;
+  return (await ipoExists(candidate)) ? candidate : declared;
+}
+
 export function findPhysicalModule(
   chassis: Chassis,
   logicalSgName: string,
@@ -250,7 +273,7 @@ export async function processReadCoding(
   }
 
   const handle = await startNcsRuntime({
-    cabdBasename: row.cabd,
+    cabdBasename: await ipoBasenameFor(row, sgbd),
     sgbd,
   });
   handle.cabi.setNettoSlots(slots);
@@ -495,7 +518,7 @@ export async function processWriteCoding(
     };
   }
 
-  const handle = await startNcsRuntime({ cabdBasename: row.cabd, sgbd });
+  const handle = await startNcsRuntime({ cabdBasename: await ipoBasenameFor(row, sgbd), sgbd });
   handle.cabi.setNettoSlots(slots);
   // Same C-side-replacement as the read path — NCSEXPER configures
   // CDHSetDataOrg during CABD load, before the IPO dispatches.
@@ -625,7 +648,7 @@ export async function processListJobs(
     return { ok: false, error: `No SGBD resolved for ${row.sgName}` };
   }
 
-  const handle = await startNcsRuntime({ cabdBasename: row.cabd, sgbd });
+  const handle = await startNcsRuntime({ cabdBasename: await ipoBasenameFor(row, sgbd), sgbd });
   let jobStatus: string | undefined;
   const jobs: string[] = [];
   try {
@@ -722,7 +745,7 @@ export async function processRunJob(
     };
   }
 
-  const handle = await startNcsRuntime({ cabdBasename: row.cabd, sgbd });
+  const handle = await startNcsRuntime({ cabdBasename: await ipoBasenameFor(row, sgbd), sgbd });
   let jobStatus: string | undefined;
   let sets: JobResultSet[] = [];
   const cabdPars: Record<string, string | number> = {};
