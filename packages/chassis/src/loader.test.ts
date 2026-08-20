@@ -70,11 +70,17 @@ describe('loadChassis', () => {
     expect(chassis.dir).toBe('e89');
   });
 
-  it('throws on missing DST.000 for the resolved chassis', async () => {
+  it('continues without DST.000, warning instead of throwing', async () => {
+    // R50-family chassis ship no DST file at all and nothing in ncsx consumes one, so a
+    // missing DST is a warning, not a hard stop — otherwise those chassis can't load.
     const files = baseFiles();
     files.delete('e46/E46DST.000');
     const src = inMemoryChassisSource(files);
-    await expect(loadChassis(src, 'E46')).rejects.toThrow(/E46DST\.000/);
+    const warns: string[] = [];
+    const chassis = await loadChassis(src, 'E46', { onWarning: (w) => warns.push(`${w.kind}:${w.file}`) });
+    expect(chassis.code).toBe('E46');
+    expect(chassis.dst.signatures).toEqual([]);
+    expect(warns).toEqual(expect.arrayContaining(['missing-optional:e46/E46DST.000']));
   });
 
   it('emits warnings for missing optional companions', async () => {
