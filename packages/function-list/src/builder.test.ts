@@ -407,3 +407,49 @@ describe('buildFunctionList — customPsws overlay', () => {
     expect(aFn.parameters.length).toBe(bFn.parameters.length);
   });
 });
+
+describe('buildFunctionList — short MASKE', () => {
+  /**
+   * CABD writes a single `FF` for a field one FSW owns outright, however long the field
+   * is: R50's BC1 does it for the headlight-aim characteristic curves (17- and 5-byte
+   * fields with a 1-byte mask). Reading the missing bytes as mask 0 makes every byte
+   * past the first compare as logical 0, so a correctly-coded curve decodes to "no
+   * enumerated match". NCSDummy tiles the mask the same way it tiles UNBELEGT2 fill.
+   */
+  function fileWithMask(maskBytes: number[], length: number): Uint8Array {
+    const defs = [
+      ...BLOCK_DEF(ID_PARZ_FSW, 'PARZUWEISUNG_FSW', '{L}LWW{B}(B){B}{B}',
+        'BLOCKNR,WORTADR,BYTEADR,FSW,INDEX,MASKE,EINHEIT,INDIVID'),
+      ...BLOCK_DEF(ID_SPEICHERORG, 'SPEICHERORG', 'SS', 'STRUKTUR,TYP'),
+    ];
+    const speicherorgRow = frame(ID_SPEICHERORG, [
+      ...ascii('BYTE'), 0x00,
+      ...ascii('FREI'), 0x00,
+    ]);
+    const fswRow = frame(ID_PARZ_FSW, [
+      ...optAbsent,            // BLOCKNR
+      ...u32(0x00),            // WORTADR
+      ...u16(length),          // BYTEADR (length)
+      ...u16(0x0123),          // FSW id
+      ...optAbsent,            // INDEX
+      ...collBytes(maskBytes), // MASKE — deliberately shorter than the field
+      ...optByte(0x68),        // EINHEIT
+      ...optAbsent,            // INDIVID
+    ]);
+    return concat(...SIGS, ...defs, DIVIDER, speicherorgRow, fswRow);
+  }
+
+  it('repeats a one-byte mask across the whole field', () => {
+    const list = buildFunctionList(parseDatenFile(fileWithMask([0xff], 5)));
+    const fn = list.items.find((i) => i.kind === 'function');
+    if (!fn || fn.kind !== 'function') throw new Error('no function item');
+    expect(Array.from(fn.mask)).toEqual([0xff, 0xff, 0xff, 0xff, 0xff]);
+  });
+
+  it('leaves a mask that already covers the field alone', () => {
+    const list = buildFunctionList(parseDatenFile(fileWithMask([0x0f, 0xf0], 2)));
+    const fn = list.items.find((i) => i.kind === 'function');
+    if (!fn || fn.kind !== 'function') throw new Error('no function item');
+    expect(Array.from(fn.mask)).toEqual([0x0f, 0xf0]);
+  });
+});

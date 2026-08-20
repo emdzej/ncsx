@@ -151,6 +151,24 @@ interface BuildFunctionListOptions {
  * The traversal mirrors `NcsDummy/Classes/Functions/FunctionListReader.cs:55-250` — see
  * `docs/ncsdummy-analysis.md` §3.1 for the design rationale.
  */
+/**
+ * Widen a MASKE shorter than the field it covers by repeating it, the same way NCSDummy
+ * tiles `UNBELEGT2` fill bytes. CABD writes a single `FF` for fields that are fully
+ * owned by one FSW no matter how long they are — R50's BC1 does it for the LWR
+ * characteristic curves (17- and 5-byte fields with a 1-byte mask). Reading the missing
+ * bytes as mask 0 makes every byte past the first compare as logical 0, so the PSW never
+ * matches and a correctly-coded curve decodes as "no enumerated match".
+ *
+ * A mask that already covers the field (or an empty one — nothing to repeat from) is
+ * returned untouched.
+ */
+function tileMask(mask: Uint8Array, length: number | undefined): Uint8Array {
+  if (length === undefined || mask.length === 0 || mask.length >= length) return mask;
+  const out = new Uint8Array(length);
+  for (let i = 0; i < length; i++) out[i] = mask[i % mask.length]!;
+  return out;
+}
+
 export function buildFunctionList(
   daten: DatenFile,
   options: BuildFunctionListOptions = {},
@@ -193,7 +211,7 @@ export function buildFunctionList(
         const length = asNumber(fieldAt(row, 2));
         const address = asNumber(fieldAt(row, 1));
         const block = asOptionalNumber(fieldAt(row, 0)) ?? 0;
-        const mask = bytesField(fieldAt(row, 5));
+        const mask = tileMask(bytesField(fieldAt(row, 5)), length);
         if (fsw === undefined || length === undefined || address === undefined) {
           throw new FunctionListError(
             `PARZUWEISUNG_FSW row missing required field(s) (fsw=${fsw}, len=${length}, addr=${address})`,
